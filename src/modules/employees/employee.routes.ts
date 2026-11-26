@@ -4,15 +4,19 @@ import {
   changeEmployeeStatus,
   createAdminEmergencyContact,
   createEmployee,
+  createEmployeeNote,
   createMyEmergencyContact,
   deleteAdminEmergencyContact,
+  deleteEmployeeNote,
   deleteMyEmergencyContact,
   getEmployee,
+  listEmployeeNotes,
   listEmployees,
   listMyEmergencyContacts,
   resetEmployeePassword,
   updateAdminEmergencyContact,
   updateEmployee,
+  updateEmployeeNote,
   updateMyEmergencyContact
 } from "./employee.controller.js";
 import { createEmployeeInvite } from "../invites/invite.controller.js";
@@ -37,6 +41,10 @@ employeeAdminRouter.post("/:employeeId/leave-balance/adjust", requirePermission(
 employeeAdminRouter.post("/:employeeId/emergency-contacts", requirePermission("employee.update"), createAdminEmergencyContact);
 employeeAdminRouter.patch("/:employeeId/emergency-contacts/:contactId", requirePermission("employee.update"), updateAdminEmergencyContact);
 employeeAdminRouter.delete("/:employeeId/emergency-contacts/:contactId", requirePermission("employee.update"), deleteAdminEmergencyContact);
+employeeAdminRouter.get("/:employeeId/notes", requirePermission("employee.view"), listEmployeeNotes);
+employeeAdminRouter.post("/:employeeId/notes", requirePermission("employee.view"), createEmployeeNote);
+employeeAdminRouter.patch("/:employeeId/notes/:noteId", requirePermission("employee.view"), updateEmployeeNote);
+employeeAdminRouter.delete("/:employeeId/notes/:noteId", requirePermission("employee.view"), deleteEmployeeNote);
 employeeAdminRouter.get("/:employeeId", requirePermission("employee.view"), getEmployee);
 employeeAdminRouter.patch("/:employeeId", requirePermission("employee.update"), updateEmployee);
 employeeAdminRouter.patch("/:employeeId/status", requirePermission("employee.deactivate"), changeEmployeeStatus);

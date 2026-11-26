@@ -9,6 +9,10 @@ import {
   emergencyContactParamsSchema,
   emergencyContactUpdateSchema,
   employeeListSchema,
+  employeeNoteBodySchema,
+  employeeNoteListSchema,
+  employeeNoteParamsSchema,
+  employeeNoteUpdateSchema,
   employeeParamsSchema,
   employeeStatusSchema,
   resetPasswordSchema,
@@ -17,6 +21,7 @@ import {
 import { employeeService } from "./employee.service.js";
 import { companyAssetService } from "../company-assets/company-asset.service.js";
 import { emergencyContactService } from "./emergency-contact.service.js";
+import { employeeNoteService } from "./employee-note.service.js";
 import { AppError } from "../../shared/errors/app-error.js";
 
 export const createEmployee: RequestHandler = async (req, res) => {
@@ -102,6 +107,61 @@ export const deleteAdminEmergencyContact: RequestHandler = async (req, res) => {
       requireOrganizationId(req.auth),
       employeeId,
       contactId,
+      auditContextFromRequest(req),
+      getOfficeScope(req.auth)
+    )
+  );
+};
+
+// Private notes: always scoped to the logged-in admin (req.auth.userId) as author.
+export const listEmployeeNotes: RequestHandler = async (req, res) => {
+  if (!req.auth) throw new AppError(401, "AUTH_REQUIRED", "Authentication required");
+  const { employeeId } = employeeParamsSchema.parse(req.params);
+  res.json(
+    await employeeNoteService.list(
+      requireOrganizationId(req.auth),
+      employeeId,
+      req.auth.userId,
+      employeeNoteListSchema.parse(req.query),
+      getOfficeScope(req.auth)
+    )
+  );
+};
+
+export const createEmployeeNote: RequestHandler = async (req, res) => {
+  const { employeeId } = employeeParamsSchema.parse(req.params);
+  res.status(201).json(
+    await employeeNoteService.create(
+      requireOrganizationId(req.auth),
+      employeeId,
+      employeeNoteBodySchema.parse(req.body),
+      auditContextFromRequest(req),
+      getOfficeScope(req.auth)
+    )
+  );
+};
+
+export const updateEmployeeNote: RequestHandler = async (req, res) => {
+  const { employeeId, noteId } = employeeNoteParamsSchema.parse(req.params);
+  res.json(
+    await employeeNoteService.update(
+      requireOrganizationId(req.auth),
+      employeeId,
+      noteId,
+      employeeNoteUpdateSchema.parse(req.body),
+      auditContextFromRequest(req),
+      getOfficeScope(req.auth)
+    )
+  );
+};
+
+export const deleteEmployeeNote: RequestHandler = async (req, res) => {
+  const { employeeId, noteId } = employeeNoteParamsSchema.parse(req.params);
+  res.json(
+    await employeeNoteService.remove(
+      requireOrganizationId(req.auth),
+      employeeId,
+      noteId,
       auditContextFromRequest(req),
       getOfficeScope(req.auth)
     )

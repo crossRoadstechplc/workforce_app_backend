@@ -1,6 +1,6 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import argon2 from "argon2";
 import { env } from "../../config/env.js";
+import { decryptText, encryptText } from "../../shared/crypto.js";
 import type { VaultScope } from "./vault-token.js";
 
 const pinByScope: Record<VaultScope, string> = {
@@ -23,24 +23,12 @@ export async function verifyVaultPin(scope: VaultScope, pin: string) {
   return argon2.verify(hash, pin);
 }
 
-function encryptionKey() {
-  return Buffer.from(env.VAULT_ENCRYPTION_KEY, "hex");
-}
-
 export function encryptSecret(plain: string) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`;
+  return encryptText(plain);
 }
 
 export function decryptSecret(payload: string) {
-  const [ivPart, tagPart, dataPart] = payload.split(".");
-  if (!ivPart || !tagPart || !dataPart) throw new Error("Invalid encrypted secret");
-  const decipher = createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(ivPart, "base64url"));
-  decipher.setAuthTag(Buffer.from(tagPart, "base64url"));
-  return Buffer.concat([decipher.update(Buffer.from(dataPart, "base64url")), decipher.final()]).toString("utf8");
+  return decryptText(payload);
 }
 
 export function maskSecret(plain: string) {

@@ -135,3 +135,34 @@ export const employeeListSchema = z.object({
   scheduleId: z.string().uuid().optional(),
   departmentId: z.string().uuid().optional()
 });
+
+const noteDateKey = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD")
+  .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)), "Invalid date");
+const optionalNoteTitle = z.string().trim().max(150).optional().nullable();
+
+export const employeeNoteBodySchema = z.object({
+  title: optionalNoteTitle,
+  description: z.string().trim().min(1, "Note is required").max(5000),
+  noteDate: noteDateKey.optional()
+});
+
+export const employeeNoteUpdateSchema = z
+  .object({
+    title: optionalNoteTitle,
+    description: z.string().trim().min(1, "Note is required").max(5000).optional(),
+    noteDate: noteDateKey.optional()
+  })
+  .refine((value) => Object.keys(value).length > 0, "At least one field is required");
+
+export const employeeNoteParamsSchema = z.object({
+  employeeId: z.string().uuid(),
+  noteId: z.string().uuid()
+});
+
+export const employeeNoteListSchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20)
+});

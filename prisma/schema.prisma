@@ -327,6 +327,7 @@ model Organization {
   holidayApplications   HolidayApplication[]
   holidayAssignments    HolidayAssignment[]
   companyAssets         CompanyAsset[]
+  employeeNotes         EmployeeNote[]
   @@map("organizations")
 }
 
@@ -403,6 +404,7 @@ model User {
   ttSessionExchanges      TtSessionExchange[]
   assignedCompanyAssets   CompanyAsset[] @relation("CompanyAssetAssigner")
   returnedCompanyAssets   CompanyAsset[] @relation("CompanyAssetReturner")
+  authoredEmployeeNotes   EmployeeNote[] @relation("EmployeeNoteAuthor")
   @@map("users")
 }
 
@@ -572,6 +574,7 @@ model Employee {
   ttStaffMember       TtStaffMember?
   officeSubscriptions OfficeSubscription[]
   companyAssets       CompanyAsset[]
+  notes               EmployeeNote[]
   @@unique([organizationId, employeeCode])
   @@index([organizationId, status])
   @@index([officeId])
@@ -597,6 +600,27 @@ model EmployeeEmergencyContact {
 
   @@index([employeeId, sortOrder])
   @@map("employee_emergency_contacts")
+}
+
+model EmployeeNote {
+  id                   String       @id @default(uuid()) @db.Uuid
+  organizationId       String       @map("organization_id") @db.Uuid
+  employeeId           String       @map("employee_id") @db.Uuid
+  authorUserId         String       @map("author_user_id") @db.Uuid
+  noteDate             DateTime     @map("note_date") @db.Date
+  /// AES-256-GCM ciphertext, author user id bound as AAD. Null when no title.
+  titleEncrypted       String?      @map("title_encrypted")
+  /// AES-256-GCM ciphertext, author user id bound as AAD.
+  descriptionEncrypted String       @map("description_encrypted")
+  createdAt            DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organization         Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee             Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  author               User         @relation("EmployeeNoteAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, authorUserId, noteDate])
+  @@index([organizationId])
+  @@map("employee_notes")
 }
 
 model CompanyAsset {
