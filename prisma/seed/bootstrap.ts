@@ -17,6 +17,7 @@ export const orgAdminPermissions = [
   "chat.use",
   "notification.view", "report.view", "report.export", "audit.view",
   "company_asset.manage",
+  "employee_report.manage", "employee_report.view_own",
   "vault.manage",
   "task_tracker.access", "task_tracker.manage"
 ];
@@ -31,6 +32,7 @@ export const officeAdminPermissions = [
   "chat.use",
   "notification.view", "report.view", "report.export", "audit.view",
   "company_asset.manage",
+  "employee_report.manage",
   "task_tracker.access", "task_tracker.manage"
 ];
 
@@ -48,6 +50,7 @@ export const employeePermissions = [
   "chat.use",
   "notification.view",
   "company_asset.view_own", "company_asset.respond",
+  "employee_report.view_own",
   "task_tracker.access"
 ];
 

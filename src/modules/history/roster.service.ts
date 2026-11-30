@@ -4,6 +4,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { employeeOfficeFilter, type OfficeScope } from "../../shared/office-scope.js";
 import { formatWorkDateKey } from "../../shared/work-date.js";
 import { leaveFractionForWeekday } from "../../shared/schedule-day-fraction.js";
+import { isWorkingDay } from "../../shared/attendance-day.js";
 import { attendanceCorrectnessService } from "../attendance-correctness/attendance-correctness.service.js";
 import { holidayLookup } from "../holidays/holiday.service.js";
 
@@ -39,11 +40,6 @@ function assertNotFutureMonth(year: number, month: number) {
   if (selected > current) throw new AppError(422, "FUTURE_DATE_NOT_ALLOWED", "Cannot view future months");
 }
 
-function isWorkingDay(schedule: ScheduleInfo | null | undefined, weekday: number) {
-  if (!schedule) return false;
-  if (schedule.days?.length) return schedule.days.some((d) => d.weekday === weekday);
-  return schedule.workingDays.includes(weekday);
-}
 
 function employeeWhere(organizationId: string, scope: OfficeScope, officeId?: string) {
   return { status: "ACTIVE" as const, organizationId, ...employeeOfficeFilter(scope, officeId) };

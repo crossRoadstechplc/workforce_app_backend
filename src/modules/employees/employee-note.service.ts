@@ -107,6 +107,19 @@ export const employeeNoteService = {
     return { items: items.map(mapNote), meta: pageMeta(input.page, input.pageSize, total) };
   },
 
+  /**
+   * The author's own notes dated within [from, to] (YYYY-MM-DD, inclusive), oldest first.
+   * Callers must have already checked org/office scope. Used by the admin copy of employee reports.
+   */
+  async listForAuthorInRange(employeeId: string, authorUserId: string, from: string, to: string) {
+    const rows = await prisma.employeeNote.findMany({
+      where: { employeeId, authorUserId, noteDate: { gte: workDateFromKey(from), lte: workDateFromKey(to) } },
+      orderBy: [{ noteDate: "asc" }, { createdAt: "asc" }],
+      take: 200
+    });
+    return rows.map(mapNote);
+  },
+
   async create(organizationId: string, employeeId: string, input: EmployeeNoteInput, audit: AuditContext, scope: OfficeScope) {
     const employee = await requireEmployeeInScope(organizationId, employeeId, scope);
     const authorUserId = audit.actorUserId;

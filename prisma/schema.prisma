@@ -149,6 +149,7 @@ enum NotificationType {
   COMPANY_ASSET_ACCEPTED
   COMPANY_ASSET_DECLINED
   COMPANY_ASSET_RETURNED
+  EMPLOYEE_REPORT_ISSUED
 }
 
 enum CompanyAssetType {
@@ -328,6 +329,7 @@ model Organization {
   holidayAssignments    HolidayAssignment[]
   companyAssets         CompanyAsset[]
   employeeNotes         EmployeeNote[]
+  employeeReports       EmployeeReport[]
   @@map("organizations")
 }
 
@@ -405,6 +407,7 @@ model User {
   assignedCompanyAssets   CompanyAsset[] @relation("CompanyAssetAssigner")
   returnedCompanyAssets   CompanyAsset[] @relation("CompanyAssetReturner")
   authoredEmployeeNotes   EmployeeNote[] @relation("EmployeeNoteAuthor")
+  createdEmployeeReports  EmployeeReport[] @relation("EmployeeReportCreator")
   @@map("users")
 }
 
@@ -575,6 +578,7 @@ model Employee {
   officeSubscriptions OfficeSubscription[]
   companyAssets       CompanyAsset[]
   notes               EmployeeNote[]
+  reports             EmployeeReport[]
   @@unique([organizationId, employeeCode])
   @@index([organizationId, status])
   @@index([officeId])
@@ -621,6 +625,29 @@ model EmployeeNote {
   @@index([employeeId, authorUserId, noteDate])
   @@index([organizationId])
   @@map("employee_notes")
+}
+
+/// Frozen per-employee report for a date range. `snapshot` is rendered to PDF on the client
+/// (admin portal + employee app). Admin private notes are never stored here.
+model EmployeeReport {
+  id              String       @id @default(uuid()) @db.Uuid
+  number          Int          @unique @default(autoincrement())
+  organizationId  String       @map("organization_id") @db.Uuid
+  employeeId      String       @map("employee_id") @db.Uuid
+  createdByUserId String       @map("created_by_user_id") @db.Uuid
+  periodStart     DateTime     @map("period_start") @db.Date
+  periodEnd       DateTime     @map("period_end") @db.Date
+  remarks         String?
+  snapshot        Json
+  viewedAt        DateTime?    @map("viewed_at") @db.Timestamptz(6)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee        Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdBy       User         @relation("EmployeeReportCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, createdAt])
+  @@index([organizationId, createdAt])
+  @@map("employee_reports")
 }
 
 model CompanyAsset {
