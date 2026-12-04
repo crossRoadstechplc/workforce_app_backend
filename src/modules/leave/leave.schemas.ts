@@ -9,22 +9,24 @@ const leaveDayInput = z.object({
   session: leaveDaySession.default("FULL")
 });
 
-export const createLeaveSchema = z.object({
-  body: z.object({
-    leaveTypeId: z.string().uuid(),
-    startDate: z.coerce.date(),
-    endDate: z.coerce.date(),
-    reason: z.string().trim().min(5).max(2000),
-    days: z.array(leaveDayInput).max(366).optional()
-  })
+const leaveRequestBody = z.object({
+  leaveTypeId: z.string().uuid(),
+  startDate: z.coerce.date(),
+  endDate: z.coerce.date(),
+  reason: z.string().trim().min(5).max(2000),
+  days: z.array(leaveDayInput).max(366).optional()
 });
+
+export const createLeaveSchema = z.object({ body: leaveRequestBody });
+export const updateLeaveSchema = z.object({ params: z.object({ id: z.string().uuid() }), body: leaveRequestBody });
 
 export const listMyLeaveSchema = z.object({ query: z.object({ ...page, status: z.enum(["PENDING","APPROVED","REJECTED","CANCELLED"]).optional() }) });
 export const leaveIdSchema = z.object({ params: z.object({ id: z.string().uuid() }) });
 export const adminLeaveListSchema = z.object({
   query: z.object({
     ...page,
-    status: z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]).optional(),
+    // Cancelled requests are hidden from admins.
+    status: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
     employeeId: z.string().uuid().optional(),
     officeId: z.string().uuid().optional(),
     from: z.coerce.date().optional(),

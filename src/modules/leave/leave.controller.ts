@@ -56,6 +56,14 @@ export const myLeave: RequestHandler = async (req, res, next) => {
   }
 };
 
+export const updateLeave: RequestHandler = async (req, res, next) => {
+  try {
+    res.json({ data: await leaveService.update(req.auth!.userId, paramId(req.params.id!), req.body) });
+  } catch (e) {
+    next(e);
+  }
+};
+
 export const cancelLeave: RequestHandler = async (req, res, next) => {
   try {
     res.json({ data: await leaveService.cancel(req.auth!.userId, paramId(req.params.id!), req.body.reason) });

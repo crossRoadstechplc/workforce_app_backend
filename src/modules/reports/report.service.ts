@@ -192,6 +192,8 @@ export const reportService = {
       by: ["status"],
       where: {
         requestedAt: { gte: start, lt: end },
+        // Cancelled requests are hidden from admins.
+        status: { not: "CANCELLED" },
         employee: employeeScope(organizationId, scope, officeId)
       },
       _count: { _all: true },
@@ -271,7 +273,8 @@ export const reportService = {
       employee: employeeScope(organizationId, scope, input.officeId),
       requestedAt: { gte: start, lt: end },
       ...(input.employeeId ? { employeeId: input.employeeId } : {}),
-      ...(input.status ? { status: input.status } : {})
+      // Cancelled requests are hidden from admins.
+      status: input.status ? { equals: input.status, not: "CANCELLED" as const } : { not: "CANCELLED" as const }
     };
     const skip = (input.page - 1) * input.pageSize;
     const [items, total] = await prisma.$transaction([
@@ -304,7 +307,7 @@ export const reportService = {
       prisma.timesheet.findMany({ where: { employeeId, workDate: { gte: start, lt: end } }, orderBy: { workDate: "asc" } }),
       prisma.worksheet.findMany({ where: { employeeId, workDate: { gte: start, lt: end } }, orderBy: { workDate: "asc" } }),
       prisma.leaveRequest.findMany({
-        where: { employeeId, startDate: { lt: end }, endDate: { gte: start } },
+        where: { employeeId, status: { not: "CANCELLED" }, startDate: { lt: end }, endDate: { gte: start } },
         include: { leaveType: true },
         orderBy: { startDate: "asc" }
       })

@@ -164,7 +164,7 @@ async function composeSnapshot(
       orderBy: { workDate: "asc" }
     }),
     prisma.leaveRequest.findMany({
-      where: { employeeId, startDate: { lt: endExclusive }, endDate: { gte: leaveWindowStart } },
+      where: { employeeId, status: { not: "CANCELLED" }, startDate: { lt: endExclusive }, endDate: { gte: leaveWindowStart } },
       include: {
         leaveType: { select: { name: true, code: true, tracksBalance: true } },
         days: { select: { date: true, session: true, dayFraction: true }, orderBy: { date: "asc" } },

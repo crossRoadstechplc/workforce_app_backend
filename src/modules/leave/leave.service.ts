@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { auditJson, type AuditContext } from "../../shared/audit.js";
@@ -48,7 +49,8 @@ async function assertNoAttendanceInRange(employeeId: string, start: Date, end: D
 
 async function assertNoLeaveSessionOverlap(
   employeeId: string,
-  plannedDays: Array<{ date: Date; session: LeaveDaySession }>
+  plannedDays: Array<{ date: Date; session: LeaveDaySession }>,
+  excludeLeaveRequestId?: string
 ) {
   if (!plannedDays.length) return;
   const start = plannedDays[0]!.date;
@@ -56,6 +58,7 @@ async function assertNoLeaveSessionOverlap(
   const existing = await prisma.leaveRequest.findMany({
     where: {
       employeeId,
+      ...(excludeLeaveRequestId ? { id: { not: excludeLeaveRequestId } } : {}),
       status: { in: ["PENDING", "APPROVED"] },
       startDate: { lte: end },
       endDate: { gte: start }
@@ -110,33 +113,50 @@ async function orgAdminUserIds(organizationId: string) {
   return users.map((x) => x.id);
 }
 
+type LeaveRequestInput = {
+  leaveTypeId: string;
+  startDate: Date;
+  endDate: Date;
+  reason: string;
+  days?: Array<{ date: Date; session: LeaveDaySession }>;
+};
+
+/** Validates a leave request payload and computes its working days (shared by create and update). */
+async function planLeave(
+  e: Awaited<ReturnType<typeof employeeContext>>,
+  input: LeaveRequestInput,
+  excludeLeaveRequestId?: string
+) {
+  const type = await prisma.leaveType.findUnique({ where: { id: input.leaveTypeId } });
+  if (!type?.isActive || type.organizationId !== e.organizationId) {
+    throw new AppError(400, "INVALID_LEAVE_TYPE", "Leave type does not exist or is inactive");
+  }
+  const zone = e.office?.timezone ?? e.schedule!.timezone;
+  const { s, e: ed } = dateBounds(input.startDate, input.endDate);
+  if (ed < s) throw new AppError(422, "INVALID_LEAVE_RANGE", "End date cannot be before start date");
+  const plannedDays = applyLeaveSessions(workingLeaveDays(s, ed, zone, e.schedule!), input.days);
+  const numberOfDays = sumLeaveDayFractions(plannedDays);
+  if (numberOfDays <= 0) throw new AppError(422, "NO_WORKING_DAYS", "Selected leave range contains no scheduled working days");
+  await assertNoAttendanceInRange(e.id, s, ed);
+  await assertNoLeaveSessionOverlap(e.id, plannedDays, excludeLeaveRequestId);
+  return { type, s, ed, plannedDays, numberOfDays };
+}
+
+/** Marks admins' unread notifications about a leave request as read (e.g. after it is edited or cancelled). */
+function markLeaveNotificationsRead(tx: Prisma.TransactionClient, leaveRequestId: string) {
+  return tx.notification.updateMany({
+    where: { relatedEntityType: "LeaveRequest", relatedEntityId: leaveRequestId, isRead: false },
+    data: { isRead: true, readAt: new Date() }
+  });
+}
+
 export const leaveService = {
   async types(organizationId: string) {
     return prisma.leaveType.findMany({ where: { organizationId, isActive: true }, orderBy: { name: "asc" } });
   },
-  async create(
-    userId: string,
-    input: {
-      leaveTypeId: string;
-      startDate: Date;
-      endDate: Date;
-      reason: string;
-      days?: Array<{ date: Date; session: LeaveDaySession }>;
-    }
-  ) {
+  async create(userId: string, input: LeaveRequestInput) {
     const e = await employeeContext(userId);
-    const type = await prisma.leaveType.findUnique({ where: { id: input.leaveTypeId } });
-    if (!type?.isActive || type.organizationId !== e.organizationId) {
-      throw new AppError(400, "INVALID_LEAVE_TYPE", "Leave type does not exist or is inactive");
-    }
-    const zone = e.office?.timezone ?? e.schedule!.timezone;
-    const { s, e: ed } = dateBounds(input.startDate, input.endDate);
-    if (ed < s) throw new AppError(422, "INVALID_LEAVE_RANGE", "End date cannot be before start date");
-    const plannedDays = applyLeaveSessions(workingLeaveDays(s, ed, zone, e.schedule!), input.days);
-    const numberOfDays = sumLeaveDayFractions(plannedDays);
-    if (numberOfDays <= 0) throw new AppError(422, "NO_WORKING_DAYS", "Selected leave range contains no scheduled working days");
-    await assertNoAttendanceInRange(e.id, s, ed);
-    await assertNoLeaveSessionOverlap(e.id, plannedDays);
+    const { type, s, ed, plannedDays, numberOfDays } = await planLeave(e, input);
     const admins = await orgAdminUserIds(e.organizationId);
     const result = await prisma.$transaction(async (tx) => {
       const request = await tx.leaveRequest.create({
@@ -244,6 +264,67 @@ export const leaveService = {
     const annualLeave = await annualLeaveService.balanceForEmployee(e.id);
     return { ...result, annualLeave };
   },
+  async update(userId: string, id: string, input: LeaveRequestInput) {
+    const current = await this.myGet(userId, id);
+    if (current.status !== "PENDING") throw new AppError(409, "LEAVE_NOT_EDITABLE", "Only pending leave can be edited");
+    const e = await employeeContext(userId);
+    const { type, s, ed, plannedDays, numberOfDays } = await planLeave(e, input, id);
+    const admins = await orgAdminUserIds(e.organizationId);
+    const result = await prisma.$transaction(async (tx) => {
+      // Re-check inside the transaction so a concurrent approve/reject/cancel is not overwritten.
+      const locked = await tx.leaveRequest.updateMany({ where: { id, status: "PENDING" }, data: { updatedAt: new Date() } });
+      if (locked.count !== 1) throw new AppError(409, "LEAVE_NOT_EDITABLE", "Only pending leave can be edited");
+      if (current.leaveType.tracksBalance) {
+        await annualLeaveService.release(tx, id, "pending");
+      }
+      await tx.leaveRequestDay.deleteMany({ where: { leaveRequestId: id } });
+      const request = await tx.leaveRequest.update({
+        where: { id },
+        data: {
+          leaveTypeId: input.leaveTypeId,
+          startDate: s,
+          endDate: ed,
+          numberOfDays,
+          reason: input.reason,
+          days: {
+            create: plannedDays.map((day) => ({
+              date: day.date,
+              session: day.session,
+              dayFraction: day.dayFraction
+            }))
+          }
+        },
+        include: { leaveType: true, days: leaveDaysInclude, decisions: { orderBy: { decidedAt: "desc" } } }
+      });
+      if (type.tracksBalance) {
+        await annualLeaveService.reserve(tx, { employeeId: e.id, leaveRequestId: id, days: numberOfDays });
+      }
+      await markLeaveNotificationsRead(tx, id);
+      const notifications = await Promise.all(
+        admins.map((adminId) =>
+          tx.notification.create({
+            data: {
+              userId: adminId,
+              type: "LEAVE_SUBMITTED",
+              title: "Leave request updated",
+              message: `${e.firstName} ${e.lastName} updated a leave request.`,
+              relatedEntityType: "LeaveRequest",
+              relatedEntityId: id
+            }
+          })
+        )
+      );
+      return { request, notifications };
+    });
+    for (const n of result.notifications) await deliverNotification(n);
+    emitToOrgAdmins(e.organizationId, "leave.updated", {
+      leaveRequestId: id,
+      employeeId: e.id,
+      status: result.request.status
+    });
+    emitToOfficeDisplay(e.organizationId, e.officeId, "display.people_changed", { employeeId: e.id });
+    return result.request;
+  },
   async cancel(userId: string, id: string, reason?: string) {
     const current = await this.myGet(userId, id);
     if (current.status !== "PENDING") throw new AppError(409, "LEAVE_NOT_CANCELLABLE", "Only pending leave can be cancelled by the employee");
@@ -252,15 +333,20 @@ export const leaveService = {
       if (current.leaveType.tracksBalance) {
         await annualLeaveService.release(tx, id, "pending");
       }
-      return tx.leaveRequest.update({ where: { id }, data: { status: "CANCELLED" } });
+      const updated = await tx.leaveRequest.update({ where: { id }, data: { status: "CANCELLED" } });
+      // Cancelled requests are hidden from admins, so clear their pending notifications too.
+      await markLeaveNotificationsRead(tx, id);
+      return updated;
     });
     emitToOrgAdmins(e.organizationId, "leave.cancelled", { leaveRequestId: id, employeeId: current.employeeId });
+    emitToOfficeDisplay(e.organizationId, e.officeId, "display.people_changed", { employeeId: e.id });
     return result;
   },
   async adminList(organizationId: string, input: any, scope: OfficeScope) {
     const where = {
       employee: { organizationId, ...employeeOfficeFilter(scope, input.officeId) },
-      ...(input.status ? { status: input.status } : {}),
+      // Cancelled requests are hidden from admins.
+      status: input.status ? input.status : { not: "CANCELLED" as const },
       ...(input.employeeId ? { employeeId: input.employeeId } : {}),
       ...(input.from || input.to
         ? {
@@ -272,7 +358,10 @@ export const leaveService = {
         : {})
     };
     const skip = (input.page - 1) * input.pageSize;
-    const countWhere = { employee: { organizationId, ...employeeOfficeFilter(scope, input.officeId) } };
+    const countWhere = {
+      employee: { organizationId, ...employeeOfficeFilter(scope, input.officeId) },
+      status: { not: "CANCELLED" as const }
+    };
     const [items, total] = await prisma.$transaction([
       prisma.leaveRequest.findMany({
         where,
@@ -346,7 +435,8 @@ export const leaveService = {
         balanceAllocations: { include: { bucket: { select: { id: true, periodStart: true, periodEnd: true } } } }
       }
     });
-    if (!item) throw new AppError(404, "LEAVE_NOT_FOUND", "Leave request not found");
+    // Cancelled requests are hidden from admins.
+    if (!item || item.status === "CANCELLED") throw new AppError(404, "LEAVE_NOT_FOUND", "Leave request not found");
     assertSameOrganization(item.employee.organizationId, organizationId, "LEAVE_NOT_FOUND", "Leave request not found");
     assertOfficeInScope(scope, item.employee.officeId, "You do not manage this office");
     const { balanceAllocations, ...rest } = item;

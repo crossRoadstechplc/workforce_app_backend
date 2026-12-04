@@ -487,6 +487,8 @@ export const rosterService = {
     const leaves = await prisma.leaveRequest.findMany({
       where: {
         employeeId: { in: employeeIds },
+        // Cancelled requests are hidden from admins.
+        status: { not: "CANCELLED" },
         startDate: { lt: end },
         endDate: { gte: start }
       },
