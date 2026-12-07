@@ -67,6 +67,21 @@ export function leaveFractionForWeekday(schedule: ScheduleForFraction, weekday: 
   return Math.round((mins / full) * 100) / 100;
 }
 
+/**
+ * How much a scheduled weekday counts as a working day: 1 for a full day, 0.5 for a short
+ * (half) day such as a 09:00–12:00 Saturday, 0 when off. The rest of a short day is time off.
+ */
+export function workDayCount(schedule: ScheduleForFraction, weekday: number): 0 | 0.5 | 1 {
+  const fraction = leaveFractionForWeekday(schedule, weekday);
+  if (fraction <= 0) return 0;
+  return fraction < 0.75 ? 0.5 : 1;
+}
+
+/** Leave days as people count them: FULL = 1, MORNING / AFTERNOON = 0.5 (whatever the shift length). */
+export function leaveDayCount(session: string): number {
+  return session === "FULL" ? 1 : 0.5;
+}
+
 export function sessionMultiplier(session: LeaveDaySession): number {
   return session === "FULL" ? 1 : 0.5;
 }

@@ -3,7 +3,7 @@ import { prisma } from "../../database/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { employeeOfficeFilter, type OfficeScope } from "../../shared/office-scope.js";
 import { formatWorkDateKey } from "../../shared/work-date.js";
-import { leaveFractionForWeekday } from "../../shared/schedule-day-fraction.js";
+import { leaveDayCount, workDayCount, type ScheduleForFraction } from "../../shared/schedule-day-fraction.js";
 import { isWorkingDay } from "../../shared/attendance-day.js";
 import { attendanceCorrectnessService } from "../attendance-correctness/attendance-correctness.service.js";
 import { holidayLookup } from "../holidays/holiday.service.js";
@@ -43,6 +43,14 @@ function assertNotFutureMonth(year: number, month: number) {
 
 function employeeWhere(organizationId: string, scope: OfficeScope, officeId?: string) {
   return { status: "ACTIVE" as const, organizationId, ...employeeOfficeFilter(scope, officeId) };
+}
+
+/** Remark for an employee who started after the first day of the report period. */
+function startRemark(startKey: string, fromKey: string, toKey: string): string | null {
+  if (startKey <= fromKey) return null;
+  const label = DateTime.fromISO(startKey, { zone: "utc" }).toFormat("MMM dd, yyyy");
+  if (startKey > toKey) return `Starts ${label} (after this period)`;
+  return `Started ${label}; days before not counted`;
 }
 
 function person(e: {
@@ -343,55 +351,63 @@ export const rosterService = {
       const empLeaves = leavesByEmployee.get(e.id) ?? [];
       const empHolidays = holidayDatesByEmployee.get(e.id) ?? new Set<string>();
       const timesheetByDate = new Map(empTimesheets.map((t) => [formatWorkDateKey(t.workDate), t]));
+      // Days before the employee started are not working days for them (not "no check-in").
+      const startKey = formatWorkDateKey(e.employmentStartDate);
+      const dayTimes: ScheduleForFraction = {
+        workingDays: e.schedule?.workingDays ?? [],
+        checkInTime: e.schedule?.checkInTime,
+        checkOutTime: e.schedule?.checkOutTime,
+        days: (e.schedule?.days ?? []).map((day) => ({
+          weekday: day.weekday,
+          checkInTime: day.checkInTime ?? e.schedule?.checkInTime ?? "08:30",
+          checkOutTime: day.checkOutTime ?? e.schedule?.checkOutTime ?? "17:30"
+        }))
+      };
 
       for (let d = rangeStart; d <= lastDay; d = d.plus({ days: 1 })) {
         const key = d.toISODate()!;
         const weekday = d.weekday;
+        if (key < startKey) continue;
         if (!isWorkingDay(e.schedule, weekday)) continue;
-        workingDays += 1;
+        // A short day (e.g. Saturday 09:00–12:00) is half a working day; its other half is time off.
+        const dayCount = workDayCount(dayTimes, weekday) || 1;
+        workingDays += dayCount;
 
         const matchingLeave = empLeaves.find((l) => {
           const s = DateTime.fromJSDate(l.startDate, { zone: "utc" }).startOf("day");
           const en = DateTime.fromJSDate(l.endDate, { zone: "utc" }).startOf("day");
           return d >= s && d <= en;
         });
+        // Share of this working day not covered by leave (e.g. 0.5 on a weekday half-day leave).
+        // Present + leave + holiday + no check-in always adds up to working days.
+        let remaining: number = dayCount;
         if (matchingLeave) {
           const dayRow = matchingLeave.days.find((row) => {
             const rowDate = DateTime.fromJSDate(row.date, { zone: "utc" }).toISODate();
             return rowDate === key;
           });
-          if (dayRow) {
-            leaveDays += Number(dayRow.dayFraction);
-          } else {
-            leaveDays += leaveFractionForWeekday(
-              {
-                workingDays: e.schedule?.workingDays ?? [],
-                checkInTime: e.schedule?.checkInTime,
-                checkOutTime: e.schedule?.checkOutTime,
-                days: (e.schedule?.days ?? []).map((day) => ({
-                  weekday: day.weekday,
-                  checkInTime: day.checkInTime ?? e.schedule?.checkInTime ?? "08:30",
-                  checkOutTime: day.checkOutTime ?? e.schedule?.checkOutTime ?? "17:30"
-                }))
-              },
-              weekday
-            );
-          }
-          continue;
+          // Count as people do: FULL = 1, half session = 0.5, never more than the day itself
+          // (any leave on a Saturday half day = 0.5). The stored dayFraction is schedule-weighted
+          // (a 3h Saturday = 0.33) and is meant for balances, not this count.
+          // Legacy requests without day rows cover the whole day.
+          const leaveCount = Math.min(dayCount, dayRow ? leaveDayCount(dayRow.session) : dayCount);
+          leaveDays += leaveCount;
+          remaining = dayCount - leaveCount;
+          if (remaining <= 0) continue;
         }
 
         if (empHolidays.has(key)) {
-          holidayDays += 1;
+          holidayDays += remaining;
           continue;
         }
 
         const timesheet = timesheetByDate.get(key);
         if (!timesheet) {
-          missingCheckInDays += 1;
+          missingCheckInDays += remaining;
           continue;
         }
 
-        presentDays += 1;
+        presentDays += remaining;
         if (timesheet.isLate) lateDays += 1;
         if (timesheet.isMissingCheckout || (timesheet.isOpen && !timesheet.actualCheckOut)) {
           missingCheckOutDays += 1;
@@ -405,15 +421,17 @@ export const rosterService = {
       return {
         employee: person(e),
         office: e.office ? { id: e.office.id, name: e.office.name } : null,
-        workingDays,
-        presentDays,
+        workingDays: Math.round(workingDays * 100) / 100,
+        presentDays: Math.round(presentDays * 100) / 100,
         leaveDays: Math.round(leaveDays * 100) / 100,
-        holidayDays,
+        holidayDays: Math.round(holidayDays * 100) / 100,
         lateDays,
-        missingCheckInDays,
+        missingCheckInDays: Math.round(missingCheckInDays * 100) / 100,
         missingCheckOutDays,
         employeeCheckoutDays,
-        systemCheckoutDays
+        systemCheckoutDays,
+        employmentStartDate: startKey,
+        remarks: startRemark(startKey, rangeStart.toISODate()!, lastDay.toISODate()!)
       };
     });
 

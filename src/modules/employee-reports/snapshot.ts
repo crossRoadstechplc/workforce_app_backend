@@ -1,7 +1,12 @@
 import { DateTime } from "luxon";
 import { isWorkingDay } from "../../shared/attendance-day.js";
 import { round2 } from "../leave/annual-leave.policy.js";
-import { fullDayMinutes, leaveFractionForWeekday, type ScheduleForFraction } from "../../shared/schedule-day-fraction.js";
+import {
+  fullDayMinutes,
+  leaveDayCount,
+  leaveFractionForWeekday,
+  type ScheduleForFraction
+} from "../../shared/schedule-day-fraction.js";
 
 /**
  * Pure builder for the employee report snapshot. No database access, so it is unit-tested
@@ -231,10 +236,6 @@ function inRange(date: string, from: string, to: string) {
  * `count` is what people read as leave days: FULL = 1, MORNING / AFTERNOON = 0.5.
  */
 type LeaveDay = { fraction: number; count: number; session: string };
-
-export function leaveDayCount(session: string) {
-  return session === "FULL" ? 1 : 0.5;
-}
 
 /** Leave days per date for one request: explicit day rows win, otherwise each working day in its span. */
 function leaveDays(req: RawLeaveRequest, schedule: RawSchedule | null): Map<string, LeaveDay> {
