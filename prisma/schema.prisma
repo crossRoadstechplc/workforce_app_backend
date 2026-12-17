@@ -330,6 +330,9 @@ model Organization {
   companyAssets         CompanyAsset[]
   employeeNotes         EmployeeNote[]
   employeeReports       EmployeeReport[]
+  weeklyTasks           WeeklyTask[]
+  weeklyTaskLogs        WeeklyTaskLog[]
+  weeklyTaskReviews     WeeklyTaskReview[]
   @@map("organizations")
 }
 
@@ -408,6 +411,8 @@ model User {
   returnedCompanyAssets   CompanyAsset[] @relation("CompanyAssetReturner")
   authoredEmployeeNotes   EmployeeNote[] @relation("EmployeeNoteAuthor")
   createdEmployeeReports  EmployeeReport[] @relation("EmployeeReportCreator")
+  weeklyTaskLogs          WeeklyTaskLog[]  @relation("WeeklyTaskLogActor")
+  weeklyTaskReviews       WeeklyTaskReview[] @relation("WeeklyTaskReviewer")
   @@map("users")
 }
 
@@ -579,6 +584,9 @@ model Employee {
   companyAssets       CompanyAsset[]
   notes               EmployeeNote[]
   reports             EmployeeReport[]
+  weeklyTasks         WeeklyTask[]
+  weeklyTaskLogs      WeeklyTaskLog[]
+  weeklyTaskReviews   WeeklyTaskReview[]
   @@unique([organizationId, employeeCode])
   @@index([organizationId, status])
   @@index([officeId])
@@ -648,6 +656,114 @@ model EmployeeReport {
   @@index([employeeId, createdAt])
   @@index([organizationId, createdAt])
   @@map("employee_reports")
+}
+
+enum WeeklyTaskStatus {
+  PLANNED
+  IN_PROGRESS
+  DONE
+  BLOCKED
+}
+
+enum WeeklyTaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum WeeklyTaskLogAction {
+  CREATED
+  UPDATED
+  DELETED
+  RESTORED
+}
+
+/// Employee weekly task sheet row. Soft-deleted via deletedAt; every change is journaled in WeeklyTaskLog.
+model WeeklyTask {
+  id              String             @id @default(uuid()) @db.Uuid
+  organizationId  String             @map("organization_id") @db.Uuid
+  employeeId      String             @map("employee_id") @db.Uuid
+  /// Set for sub-tasks; sub-tasks always share their parent's week. Only one level of nesting.
+  parentId        String?            @map("parent_id") @db.Uuid
+  /// Week-level tasks store workDate = weekStart (Monday).
+  workDate        DateTime           @map("work_date") @db.Date
+  weekStart       DateTime           @map("week_start") @db.Date
+  title           String
+  description     String             @default("")
+  category        String?
+  /// Free text, e.g. "Lead: Samuel · Fikadu, Dawit".
+  assignees       String?
+  sortOrder       Int                @default(0) @map("sort_order")
+  status          WeeklyTaskStatus   @default(PLANNED)
+  priority        WeeklyTaskPriority @default(MEDIUM)
+  plannedHours    Decimal?           @map("planned_hours") @db.Decimal(5, 2)
+  actualHours     Decimal?           @map("actual_hours") @db.Decimal(5, 2)
+  remarks         String?
+  isLateEntry     Boolean            @default(false) @map("is_late_entry")
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  deletedByUserId String?            @map("deleted_by_user_id") @db.Uuid
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee        Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  parent          WeeklyTask?        @relation("WeeklyTaskSubtasks", fields: [parentId], references: [id], onDelete: Cascade)
+  subtasks        WeeklyTask[]       @relation("WeeklyTaskSubtasks")
+  logs            WeeklyTaskLog[]
+
+  @@index([employeeId, weekStart])
+  @@index([parentId])
+  @@index([employeeId, workDate])
+  @@index([organizationId, workDate])
+  @@map("weekly_tasks")
+}
+
+model WeeklyTaskLog {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  taskId         String              @map("task_id") @db.Uuid
+  employeeId     String              @map("employee_id") @db.Uuid
+  actorUserId    String              @map("actor_user_id") @db.Uuid
+  action         WeeklyTaskLogAction
+  changes        Json?
+  snapshot       Json
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  task           WeeklyTask          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  employee       Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  actor          User                @relation("WeeklyTaskLogActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, createdAt])
+  @@index([organizationId, createdAt])
+  @@index([taskId])
+  @@map("weekly_task_logs")
+}
+
+enum WeeklyMeetingStatus {
+  DONE
+  PARTIAL
+  NOT_DONE
+}
+
+/// Weekly meeting outcome for one employee's week, recorded by their direct supervisor or an admin.
+/// generalNote is shown to the employee; privateNote only to reviewers (admins + the direct supervisor).
+model WeeklyTaskReview {
+  id               String              @id @default(uuid()) @db.Uuid
+  organizationId   String              @map("organization_id") @db.Uuid
+  employeeId       String              @map("employee_id") @db.Uuid
+  weekStart        DateTime            @map("week_start") @db.Date
+  status           WeeklyMeetingStatus
+  generalNote      String?             @map("general_note")
+  privateNote      String?             @map("private_note")
+  reviewedByUserId String              @map("reviewed_by_user_id") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  organization     Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee         Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewedBy       User                @relation("WeeklyTaskReviewer", fields: [reviewedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, weekStart])
+  @@index([organizationId, weekStart])
+  @@map("weekly_task_reviews")
 }
 
 model CompanyAsset {

@@ -86,11 +86,24 @@ export function sessionMultiplier(session: LeaveDaySession): number {
   return session === "FULL" ? 1 : 0.5;
 }
 
+/**
+ * Value of one stored leave day under the whole/half-day rule: 1 or 0.5. Used to recount old rows.
+ * A date that is not a working day in the schedule (schedule changed since) counts as a normal day.
+ */
+export function leaveDayValue(schedule: ScheduleForFraction | null, date: Date, session: LeaveDaySession): number {
+  const weekday = DateTime.fromJSDate(date, { zone: "utc" }).weekday;
+  const dayCount = (schedule ? workDayCount(schedule, weekday) : 0) || 1;
+  return Math.min(dayCount, sessionMultiplier(session));
+}
+
 export function utcDateKey(date: Date): string {
   return DateTime.fromJSDate(date, { zone: "utc" }).toISODate()!;
 }
 
-/** Working days in range with default FULL session and schedule-based fractions. */
+/**
+ * Working days in range with default FULL session. Each day counts as people count leave:
+ * 1 for a normal day, 0.5 for a short (half) day such as Saturday, read from the schedule.
+ */
 export function workingLeaveDays(
   start: Date,
   end: Date,
@@ -102,7 +115,7 @@ export function workingLeaveDays(
   if (stop < cur) return [];
   const out: LeaveDayPlan[] = [];
   while (cur <= stop) {
-    const fraction = leaveFractionForWeekday(schedule, cur.weekday);
+    const fraction = workDayCount(schedule, cur.weekday);
     if (fraction > 0) {
       out.push({
         date: new Date(Date.UTC(cur.year, cur.month - 1, cur.day)),
@@ -118,6 +131,7 @@ export function workingLeaveDays(
 /**
  * Apply user-selected sessions to working days.
  * Unknown dates in `sessions` are ignored; missing working days default to FULL.
+ * A half session counts 0.5, but never more than the day itself (a half on a short day is still 0.5).
  */
 export function applyLeaveSessions(
   workingDays: LeaveDayPlan[],
@@ -129,7 +143,7 @@ export function applyLeaveSessions(
   }
   return workingDays.map((day) => {
     const session = byKey.get(utcDateKey(day.date)) ?? "FULL";
-    const dayFraction = Math.round(day.dayFraction * sessionMultiplier(session) * 100) / 100;
+    const dayFraction = Math.min(day.dayFraction, sessionMultiplier(session));
     return { ...day, session, dayFraction };
   });
 }

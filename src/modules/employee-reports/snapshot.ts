@@ -5,6 +5,7 @@ import {
   fullDayMinutes,
   leaveDayCount,
   leaveFractionForWeekday,
+  workDayCount,
   type ScheduleForFraction
 } from "../../shared/schedule-day-fraction.js";
 
@@ -240,14 +241,22 @@ type LeaveDay = { fraction: number; count: number; session: string };
 /** Leave days per date for one request: explicit day rows win, otherwise each working day in its span. */
 function leaveDays(req: RawLeaveRequest, schedule: RawSchedule | null): Map<string, LeaveDay> {
   const map = new Map<string, LeaveDay>();
+  const fraction = fractionSchedule(schedule);
   if (req.days.length) {
-    for (const d of req.days) map.set(d.date, { fraction: d.dayFraction, count: leaveDayCount(d.session), session: d.session });
+    for (const d of req.days) {
+      // A short (half) working day such as Saturday counts 0.5 whatever the session, like the attendance print.
+      const weekday = DateTime.fromISO(d.date, { zone: "utc" }).weekday;
+      const dayCount = fraction ? workDayCount(fraction, weekday) || 1 : 1;
+      map.set(d.date, { fraction: d.dayFraction, count: Math.min(dayCount, leaveDayCount(d.session)), session: d.session });
+    }
     return map;
   }
   const start = DateTime.fromISO(req.startDate, { zone: "utc" });
   const end = DateTime.fromISO(req.endDate, { zone: "utc" });
   for (let d = start; d <= end; d = d.plus({ days: 1 })) {
-    if (isWorkingDay(schedule, d.weekday)) map.set(d.toISODate()!, { fraction: 1, count: 1, session: "FULL" });
+    if (!isWorkingDay(schedule, d.weekday)) continue;
+    const count = fraction ? workDayCount(fraction, d.weekday) || 1 : 1;
+    map.set(d.toISODate()!, { fraction: count, count, session: "FULL" });
   }
   return map;
 }

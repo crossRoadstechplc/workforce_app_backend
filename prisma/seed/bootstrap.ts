@@ -19,6 +19,7 @@ export const orgAdminPermissions = [
   "company_asset.manage",
   "employee_report.manage", "employee_report.view_own",
   "vault.manage",
+  "weekly_task.manage_own", "weekly_task.view_all",
   "task_tracker.access", "task_tracker.manage"
 ];
 
@@ -33,6 +34,7 @@ export const officeAdminPermissions = [
   "notification.view", "report.view", "report.export", "audit.view",
   "company_asset.manage",
   "employee_report.manage",
+  "weekly_task.view_all",
   "task_tracker.access", "task_tracker.manage"
 ];
 
@@ -51,6 +53,7 @@ export const employeePermissions = [
   "notification.view",
   "company_asset.view_own", "company_asset.respond",
   "employee_report.view_own",
+  "weekly_task.manage_own",
   "task_tracker.access"
 ];
 

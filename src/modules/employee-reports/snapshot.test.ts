@@ -289,6 +289,25 @@ describe("snapshot v3", () => {
     expect(snap.attendance.attendanceRate).toBe(100);
   });
 
+  it("counts a full-day leave on the short Saturday as 0.5", () => {
+    const snap = buildEmployeeReportSnapshot(
+      base({
+        from: "2026-11-02",
+        to: "2026-11-07",
+        employee: { ...base().employee, schedule: normalTime },
+        leaveRequests: [
+          leave([
+            { date: "2026-11-06", session: "FULL", dayFraction: 1 },
+            { date: "2026-11-07", session: "FULL", dayFraction: 0.5 }
+          ])
+        ],
+        timesheets: [ts("2026-11-02"), ts("2026-11-03"), ts("2026-11-04"), ts("2026-11-05")]
+      })
+    );
+    expect(snap.attendance.leaveDays).toBe(1.5);
+    expect(snap.leave.byType[0]!.takenInRange).toBe(1.5);
+  });
+
   it("measures early check-in from the schedule and overtime only on real checkouts", () => {
     const at = (date: string, hhmm: string) => new Date(`${date}T${hhmm}:00.000Z`);
     const day = (date: string, extra: Partial<SnapshotInput["timesheets"][number]>) =>

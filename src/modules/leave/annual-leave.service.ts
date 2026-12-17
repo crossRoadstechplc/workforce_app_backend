@@ -10,9 +10,13 @@ import {
   remainingOf,
   round2,
   serviceMonths,
+  simulateAnnualLeave,
   todayInZone,
   toUtcDate,
-  ymd
+  ymd,
+  type SimAdjustment,
+  type SimRequest,
+  type SimResult
 } from "./annual-leave.policy.js";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -206,8 +210,7 @@ export async function ensureAccrual(db: Db, employeeId: string, asOfInput?: Date
       where: { id: row.id },
       data: {
         status: "EXPIRED",
-        expiredDays: round2(num(row.expiredDays) + leftover),
-        pendingDays: 0
+        expiredDays: round2(num(row.expiredDays) + leftover)
       }
     });
     if (leftover > 0) {
@@ -248,6 +251,87 @@ async function syncUsageFromRequests(db: Db, employeeId: string) {
     } catch {
       // Historical requests that cannot be allocated are skipped; remaining stays as-is.
     }
+  }
+}
+
+/** Reads what a rebuild replays: balance-tracked PENDING/APPROVED leave and manual adjustments. Read only. */
+export async function loadReplayInput(db: Db, employeeId: string): Promise<{ requests: SimRequest[]; adjustments: SimAdjustment[] }> {
+  const employee = await db.employee.findUnique({ where: { id: employeeId }, select: { organizationId: true } });
+  if (!employee) return { requests: [], adjustments: [] };
+  const [requests, adjustments] = await Promise.all([
+    db.leaveRequest.findMany({
+      where: {
+        employeeId,
+        status: { in: ["PENDING", "APPROVED"] },
+        leaveType: { tracksBalance: true, organizationId: employee.organizationId }
+      },
+      orderBy: [{ startDate: "asc" }, { requestedAt: "asc" }],
+      select: { id: true, status: true, numberOfDays: true, startDate: true, requestedAt: true }
+    }),
+    db.annualLeaveLedger.findMany({
+      where: { employeeId, type: "ADJUST" },
+      orderBy: { createdAt: "asc" },
+      select: { days: true, note: true, leaveRequestId: true, createdAt: true }
+    })
+  ]);
+  return {
+    requests: requests.map((r) => ({
+      id: r.id,
+      status: r.status as "PENDING" | "APPROVED",
+      days: num(r.numberOfDays),
+      startDate: r.startDate,
+      requestedAt: r.requestedAt
+    })),
+    adjustments: adjustments.map((a) => ({ days: num(a.days), at: a.createdAt, note: a.note, leaveRequestId: a.leaveRequestId }))
+  };
+}
+
+/** Writes a replay result as the employee's buckets, ledger and allocations (replacing what is there). */
+async function writeReplay(db: Db, employee: { id: string; organizationId: string }, result: SimResult) {
+  await db.leaveBalanceAllocation.deleteMany({ where: { leaveRequest: { employeeId: employee.id } } });
+  await db.leaveBalanceAllocation.deleteMany({ where: { bucket: { employeeId: employee.id } } });
+  await db.annualLeaveLedger.deleteMany({ where: { employeeId: employee.id } });
+  await db.annualLeaveBucket.deleteMany({ where: { employeeId: employee.id } });
+  const idByYear = new Map<number, string>();
+  for (const b of result.buckets) {
+    const row = await db.annualLeaveBucket.create({
+      data: {
+        organizationId: employee.organizationId,
+        employeeId: employee.id,
+        periodStart: b.periodStart,
+        periodEnd: b.periodEnd,
+        expiresOn: b.expiresOn,
+        serviceYears: b.serviceYears,
+        grantedDays: b.granted,
+        usedDays: b.used,
+        pendingDays: b.pending,
+        expiredDays: b.expired,
+        status: b.status
+      }
+    });
+    idByYear.set(b.serviceYears, row.id);
+  }
+  if (result.ledger.length) {
+    await db.annualLeaveLedger.createMany({
+      data: result.ledger.map((entry) => ({
+        employeeId: employee.id,
+        bucketId: idByYear.get(entry.serviceYears)!,
+        leaveRequestId: entry.leaveRequestId ?? null,
+        type: entry.type,
+        days: entry.days,
+        note: entry.note ?? null,
+        createdAt: entry.at
+      }))
+    });
+  }
+  if (result.allocations.length) {
+    await db.leaveBalanceAllocation.createMany({
+      data: result.allocations.map((a) => ({
+        leaveRequestId: a.leaveRequestId,
+        bucketId: idByYear.get(a.serviceYears)!,
+        days: a.days
+      }))
+    });
   }
 }
 
@@ -415,12 +499,23 @@ export const annualLeaveService = {
     }
   },
 
-  async rebuild(db: Db, employeeId: string) {
-    await db.leaveBalanceAllocation.deleteMany({ where: { leaveRequest: { employeeId } } });
-    await db.annualLeaveLedger.deleteMany({ where: { employeeId } });
-    await db.annualLeaveBucket.deleteMany({ where: { employeeId } });
-    await ensureAccrual(db, employeeId);
-    await syncUsageFromRequests(db, employeeId);
+  /** Replays the employee's leave in date order (see `simulateAnnualLeave`) without writing anything. */
+  async preview(db: Db, employeeId: string, asOf?: Date) {
+    const employee = await loadEmployee(db, employeeId);
+    const day = asOf ?? asOfForEmployee(employee);
+    const input = await loadReplayInput(db, employeeId);
+    const result = simulateAnnualLeave({ hire: employee.employmentStartDate, asOf: day, ...input });
+    return { employee, asOf: day, input, result };
+  },
+
+  /**
+   * Recomputes buckets, ledger and allocations from the start date, replaying leave in date order.
+   * Manual adjustments (ledger type ADJUST) are kept and replayed on their dates.
+   */
+  async rebuild(db: Db, employeeId: string, asOf?: Date) {
+    const { employee, result } = await this.preview(db, employeeId, asOf);
+    await writeReplay(db, employee, result);
+    return result;
   },
 
   async adjust(employeeId: string, days: number, note: string, leaveRequestId?: string) {
