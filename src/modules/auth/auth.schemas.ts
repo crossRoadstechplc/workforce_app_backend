@@ -24,6 +24,7 @@ export const switchContextSchema = z.object({
   deviceId: z.string().max(200).optional(),
   refreshToken: z.string().min(20).optional()
 });
+export const handoffFromLoginSchema = z.object({ preAuthToken: z.string().min(20) });
 export const handoffExchangeSchema = z.object({
   code: z.string().min(20).max(200),
   deviceId: z.string().max(200).optional()

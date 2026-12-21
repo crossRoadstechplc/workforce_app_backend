@@ -205,6 +205,14 @@ export const authService = {
     return { code: exchangeToken, expiresAt };
   },
 
+  /** Same, chosen on the admin portal's "How are you signing in?" screen (only the pre-auth token exists then). */
+  async createEmployeeHandoffFromLogin(preAuthToken: string) {
+    const { userId } = await verifyPreAuthToken(preAuthToken).catch(() => {
+      throw new AppError(401, "INVALID_PRE_AUTH", "Login session expired. Please sign in again.");
+    });
+    return authService.createEmployeeHandoff(userId);
+  },
+
   /** Swaps a hand-off code for a normal employee session (same shape as /auth/login). */
   async consumeEmployeeHandoff(input: { code: string; deviceId?: string }) {
     const { userId, contextKey } = await sessionExchangeService.consume(input.code);
