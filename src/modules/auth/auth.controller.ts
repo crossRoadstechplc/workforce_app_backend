@@ -1,6 +1,6 @@
 import type { RequestHandler } from "express";
 import { authService } from "./auth.service.js";
-import { changePasswordSchema, loginSchema, refreshSchema, selectContextSchema, switchContextSchema } from "./auth.schemas.js";
+import { changePasswordSchema, handoffExchangeSchema, loginSchema, refreshSchema, selectContextSchema, switchContextSchema } from "./auth.schemas.js";
 import { AppError } from "../../shared/errors/app-error.js";
 
 export const login: RequestHandler = async (req, res) => res.json(await authService.login(loginSchema.parse(req.body)));
@@ -43,3 +43,9 @@ export const logout: RequestHandler = async (req, res) => {
   await authService.logout(req.auth.userId, body.refreshToken);
   res.status(204).send();
 };
+export const createEmployeeHandoff: RequestHandler = async (req, res) => {
+  if (!req.auth) throw new AppError(401, "AUTH_REQUIRED", "Authentication required");
+  res.json(await authService.createEmployeeHandoff(req.auth.userId));
+};
+export const exchangeHandoff: RequestHandler = async (req, res) =>
+  res.json(await authService.consumeEmployeeHandoff(handoffExchangeSchema.parse(req.body)));

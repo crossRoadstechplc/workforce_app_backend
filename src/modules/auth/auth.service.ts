@@ -8,6 +8,7 @@ import {
   type ScopedIdentity
 } from "./context.service.js";
 import { isPortalContextType, resolveDefaultContextKey, type LoginContext } from "./context.types.js";
+import { sessionExchangeService } from "../task-tracker/session-exchange.service.js";
 import {
   hashToken,
   signAccessToken,
@@ -191,6 +192,26 @@ export const authService = {
       });
     }
     return issueSession(userId, contextKey, input?.deviceId);
+  },
+
+  /**
+   * One-time code (60 s, single use, stored hashed) that lets another tab of the same user
+   * sign in to the employee web app without typing the password again.
+   */
+  async createEmployeeHandoff(userId: string) {
+    const employee = (await getAvailableContexts(userId)).find((item) => item.type === "employee");
+    if (!employee) throw new AppError(403, "NO_EMPLOYEE_PROFILE", "This account has no employee profile");
+    const { exchangeToken, expiresAt } = await sessionExchangeService.create({ userId, contextKey: employee.key });
+    return { code: exchangeToken, expiresAt };
+  },
+
+  /** Swaps a hand-off code for a normal employee session (same shape as /auth/login). */
+  async consumeEmployeeHandoff(input: { code: string; deviceId?: string }) {
+    const { userId, contextKey } = await sessionExchangeService.consume(input.code);
+    // Re-checked at use time: the account must still be active and still an employee.
+    const employee = (await getAvailableContexts(userId)).find((item) => item.type === "employee" && item.key === contextKey);
+    if (!employee) throw new AppError(401, "EXCHANGE_INVALID", "Exchange token is invalid or expired");
+    return issueSession(userId, contextKey, input.deviceId);
   },
 
   async listContexts(userId: string) {
