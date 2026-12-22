@@ -42,3 +42,9 @@ export const correctnessDecisionSchema = z.object({
   params: z.object({ id: z.string().uuid() }),
   body: z.object({ adminNote: z.string().trim().max(1000).optional() })
 });
+
+/** Approve / reject a whole submission: the route parameter is `submissionId`, not `id`. */
+export const correctnessSubmissionDecisionSchema = z.object({
+  params: z.object({ submissionId: z.string().uuid() }),
+  body: z.object({ adminNote: z.string().trim().max(1000).optional() })
+});

@@ -14,6 +14,7 @@ import {
 import {
   adminCorrectnessListSchema,
   correctnessDecisionSchema,
+  correctnessSubmissionDecisionSchema,
   createCorrectnessRequestsSchema,
   myCorrectnessRequestsSchema
 } from "./attendance-correctness.schemas.js";
@@ -49,13 +50,13 @@ adminAttendanceCorrectnessRouter.get(
 adminAttendanceCorrectnessRouter.post(
   "/submissions/:submissionId/approve",
   requirePermission("attendance.correctness.review"),
-  validate(correctnessDecisionSchema),
+  validate(correctnessSubmissionDecisionSchema),
   approveCorrectnessSubmission
 );
 adminAttendanceCorrectnessRouter.post(
   "/submissions/:submissionId/reject",
   requirePermission("attendance.correctness.review"),
-  validate(correctnessDecisionSchema),
+  validate(correctnessSubmissionDecisionSchema),
   rejectCorrectnessSubmission
 );
 adminAttendanceCorrectnessRouter.post(
